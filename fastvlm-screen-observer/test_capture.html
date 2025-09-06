@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Test Screen Capture</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        button { padding: 10px 20px; margin: 10px; font-size: 16px; }
+        #status { margin-top: 20px; padding: 10px; background: #f0f0f0; }
+        #preview { margin-top: 20px; }
+        video { width: 640px; height: 480px; border: 1px solid #ccc; }
+    </style>
+</head>
+<body>
+    <h1>Test Screen Capture</h1>
+    <button onclick="startCapture()">Start Screen Capture</button>
+    <button onclick="stopCapture()" disabled id="stopBtn">Stop Capture</button>
+    <div id="status">Ready</div>
+    <div id="preview">
+        <video id="video" autoplay muted></video>
+    </div>
+
+    <script>
+        let stream = null;
+        let intervalId = null;
+        const API_BASE = 'http://localhost:8000';
+
+        async function startCapture() {
+            const status = document.getElementById('status');
+            const video = document.getElementById('video');
+            const stopBtn = document.getElementById('stopBtn');
+            
+            try {
+                // Request screen capture
+                stream = await navigator.mediaDevices.getDisplayMedia({
+                    video: {
+                        cursor: 'always',
+                        displaySurface: 'monitor',
+                        logicalSurface: true,
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                });
+                
+                // Show preview
+                video.srcObject = stream;
+                status.textContent = 'Capturing... Sending frames every 2 seconds';
+                stopBtn.disabled = false;
+                
+                // Start sending frames
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                
+                intervalId = setInterval(async () => {
+                    if (video.readyState === video.HAVE_ENOUGH_DATA) {
+                        canvas.width = video.videoWidth;
+                        canvas.height = video.videoHeight;
+                        ctx.drawImage(video, 0, 0);
+                        
+                        canvas.toBlob(async (blob) => {
+                            if (blob) {
+                                const formData = new FormData();
+                                formData.append('file', blob, 'frame.jpg');
+                                
+                                try {
+                                    const response = await fetch(`${API_BASE}/analyze-frame`, {
+                                        method: 'POST',
+                                        body: formData
+                                    });
+                                    
+                                    if (response.ok) {
+                                        const result = await response.json();
+                                        console.log('Frame analyzed:', result);
+                                        status.textContent = `Last frame: ${result.summary}`;
+                                    }
+                                } catch (err) {
+                                    console.error('Error sending frame:', err);
+                                }
+                            }
+                        }, 'image/jpeg', 0.8);
+                    }
+                }, 2000);
+                
+                // Handle stream end
+                stream.getVideoTracks()[0].addEventListener('ended', () => {
+                    stopCapture();
+                });
+                
+            } catch (err) {
+                console.error('Error starting capture:', err);
+                status.textContent = 'Error: ' + err.message;
+            }
+        }
+        
+        function stopCapture() {
+            const status = document.getElementById('status');
+            const video = document.getElementById('video');
+            const stopBtn = document.getElementById('stopBtn');
+            
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+            
+            if (intervalId) {
+                clearInterval(intervalId);
+                intervalId = null;
+            }
+            
+            video.srcObject = null;
+            status.textContent = 'Stopped';
+            stopBtn.disabled = true;
+        }
+    </script>
+</body>
+</html>
